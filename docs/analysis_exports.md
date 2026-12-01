@@ -16,7 +16,7 @@
 | Alignment errors | Some mismatches passed silently | Duplicate, missing or non-finite IDs, mismatched lengths, out-of-range or non-integer positions, and recorded timesteps outside the horizon raise `ValueError` |
 | Unknown outcome key | `KeyError` | `UnknownOutcomeError`, which is both a `KeyError` and a `ValueError` |
 
-No runner or report script on main calls these exports. The tracked reports cannot change. Tests and the example notebooks do call them; all pass.
+The stroke ITS design runner uses `to_time_series()` for both branches, and rejects unobserved periods before fitting. Tests and the example notebooks also exercise these exports. Historical tracked reports predate this runner and are unchanged.
 
 ## Outcome selection
 
