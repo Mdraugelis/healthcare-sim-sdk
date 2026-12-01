@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | Document | Algorithm Description Document (ADD) |
-| Version | 0.5, body describes the current code; SDK release 0.2.0 |
+| Version | 0.6, body describes the current code; SDK release 0.2.0 |
 | Date | 15 November 2026 |
-| Code baseline | SDK release 0.2.0. Worked examples were run at `main` at `7602e1c` (PRs #10–#13) plus the lint and hermetic-build change (#8), the calibration-exercise labels, the stroke fix and the classifier removal; Section 14 lists the last three. Later changes (#19–#26) altered guidance files, runner entry points and registration rules, not the algorithms. |
+| Code baseline | SDK release 0.2.0. Worked examples were run at `main` at `7602e1c` (PRs #10–#13) plus the lint and hermetic-build change (#8), the calibration-exercise labels, the stroke fix and the classifier removal; Section 14 lists the last three. Later changes (#19–#26) altered guidance files, runner entry points and registration rules, not the algorithms. Section 11.5 was rerun on `baf558b` plus the new stroke ITS runner; the scenario and engine were unchanged. |
 | Companion notebooks | All 14 notebooks in `examples/` execute in CI. Proposed new notebooks are in Section 15. |
 | Status of numbers | Worked examples in the body come from running the SDK at the baseline above, or from functions unchanged since the 0.3 baseline; each says which. Numbers quoted from a docstring or report say so. Appendix A keeps dated evidence from `main@3b94187`, which no longer describes the code. |
 
@@ -18,8 +18,9 @@
 | 0.3 | Remediates I-01 to I-29, adds regression and contract checks and notebook CI, separates oracle from observed monitoring, and replaces pre-fix reports. |
 | 0.4 | Rewrites the body to describe the corrected code. Re-runs the coupling example (§5.7) on the corrected stroke scenario. Moves dated defect evidence to Appendix A and the register to Appendix B. Adds the static lint rules and quality gate (§6.5), the registration gate (§13.3), the export semantics (§10.4), and the removal of `ControlledBinaryClassifier` (§8.12). |
 | 0.5 | Describes the runner contract: every scenario runner starts through Hydra, takes its settings from YAML, and registers a run only if it passed its checks (§11.3, §13.3). No algorithm changed. Released with SDK 0.2.0. |
+| 0.6 | Reruns the one-site stroke ITS design study (§11.5), aligns the primary break with the first affected outcome, and reports matched level and mean bias plus paired seasonality checks. Adds a reproducible Hydra runner; no scenario or engine algorithm changed. |
 
-**Open items.** The ITS design study (§11.5) has not been re-run on the corrected stroke scenario. Notebook 04 does not yet demonstrate draw-count invariance. Both are listed in Section 15.
+**Open items.** The single-site ITS rerun is complete (§11.5). The proposed multi-site extension and companion notebook remain open. Notebook 04 does not yet demonstrate draw-count invariance. These are listed in Section 15.
 
 ---
 
@@ -899,15 +900,52 @@ Every runner starts through `@hydra.main` and takes each setting and grid from a
 
 ### 11.5 Worked example: is a one-site, one-year ITS adequate?
 
-The design study in Appendix A.8 ran segmented regression on the stroke scenario at the 0.3 baseline, with a fixed treatment threshold. It found 22.5% power at 5,000 patients and 80% at 20,000, and a seasonal bias in the level change of about four standard errors at 20,000 patients. That bias passed both the power and the type I checks. Only grading against the oracle caught it.
+**Verification first.** The corrected-scenario rerun completed 320 runs: 40 seeds in each population × effectiveness × seasonality cell. Every run passed checks for state and outcome integrity, observed analysis exports, prediction bounds, confusion-matrix accounting, held-out AUC sampling sanity, event-rate sanity against the probabilities entering each step, AR(1) moments, one stroke per patient, treatment persistence, cumulative monotonicity, pre-effect identity and the zero-effect null. Four randomly sampled patients were traced through both branches in every run. All seven boundary checks passed, including explicit zero-signal scoring, both threshold extremes and maximum effectiveness. The study was registered through `finalize_experiment(require_validated=True)`. This verifies simulation and analysis execution; it does not certify the ITS estimator as unbiased.
 
-Those numbers describe the old stroke model. The stroke scenario now fits an operating point and ends follow-up at a stroke, so the effect ramps differently. Re-running the study is an open item. The procedure in Section 11.3 and the estimand matching it requires are unchanged:
+**Design.** This preserves Appendix A.8's synthetic 0.3 annual-risk baseline, raw-score treatment cutoff 0.005, 52 weeks, predictions at 26, 30, …, 50, effectiveness 0 or 0.5, populations 5,000 and 20,000, and seasonality amplitude 0 or 0.1. The corrected scenario uses AUC 0.75 with a reference model fitted per run, one persistent treatment course and an absorbing first stroke. Seeds 0–39 are paired across all cells; the appendix did not record its original seed IDs, so this is not a claim to reuse those historical realizations. The use case meets all six fitness criteria: a population-level predictive intervention changes patient state, produces weekly measurable outcomes and has a no-AI counterfactual. Simulation is needed to rehearse the estimator under absorbing outcomes, evolving scores and seed variability; point-estimate multiplication cannot answer this question.
 
-- In the segmented model, $-\beta_2$ is the drop in level at the break: the effect at switch-on.
-- The mean effect over the post period is $-(\beta_2 + \bar\tau\,\beta_3)$, where $\bar\tau$ is the mean of $t - T^*$ over the post weeks.
-- The two are equal only if the effect is a constant step. When treated patients accumulate, they are not. Grade each estimate against its own truth, computed from the two branches' event probabilities (Section 5.7).
+**Match timing and estimands.** The engine resolves a week's strokes before applying that week's treatment. Activation at week 26 therefore first changes outcomes in week 27. The primary ITS break is **27**, leaving 27 pre observations and 25 post observations. The original break at 26 is retained as a sensitivity analysis in the output: its actual effect at the break is zero, so treating its fitted intercept as an immediate treatment effect would mislabel the estimand.
 
-`scripts/certify_analysis_design.py` runs a design certification of this kind and writes to `outputs/`.
+- $-\beta_2$ is graded against the expected stroke-count difference in week 27.
+- $-(\beta_2 + 12\beta_3)$ is graded against the mean difference over weeks 27–51.
+- Truth uses each branch's at-risk event probabilities **before `step()`**, rather than the post-treatment risks observed after the week's events. These are conditional intensities along the realized branch histories; averaging across seeds estimates the corresponding expected contrast. Oracle data are used only for grading, never as inputs to the factual-only ITS fit.
+
+**Detection, with uncertainty.** The historical decision rule is a two-sided level-change $p < 0.05$ plus a negative coefficient. Under a centered symmetric null its directional false-positive target is 2.5%, not a nominal one-sided 5% test. The table also reports rejection in either direction. Exact intervals describe Monte Carlo precision, conditional on the configured inputs.
+
+| Population | Seasonality | Detection at effectiveness 0.5 (exact 95% interval) | Directional false positive at effectiveness 0 | Two-sided null rejection |
+|---|---|---|---|---|
+| 5,000 | Off | 40/40, 100% (91.2–100%) | 1/40, 2.5% | 1/40, 2.5% |
+| 5,000 | On | 40/40, 100% (91.2–100%) | 1/40, 2.5% | 1/40, 2.5% |
+| 20,000 | Off | 40/40, 100% (91.2–100%) | 0/40, 0% | 2/40, 5.0% |
+| 20,000 | On | 40/40, 100% (91.2–100%) | 1/40, 2.5% | 1/40, 2.5% |
+
+Zero detections in 40 null runs still permits a directional false-positive rate up to 8.8% at the exact 95% upper bound; 1/40 has an interval of 0.1–13.2%. This is a design rehearsal, not precise error-rate certification. Held-out first-prediction mean AUC ranged from 0.748 to 0.754 across cells. The preserved low raw-score cutoff assigns about **80% of the cohort** at least once. It is not the default policy that uses the model's fitted flag, and these powers cannot be substituted for the old model's 22.5% and 80% powers or generalized to another operating policy.
+
+**Bias against matched truth.** All values below are expected strokes prevented per week, $C-F$. Parentheses contain Monte Carlo standard errors of the mean bias across 40 seeds, not the spread of individual study estimates.
+
+| Population | Seasonality | True first affected week | True post mean | Level bias: null (MCSE) | Level bias: alternative (MCSE) | Mean bias: null (MCSE) | Mean bias: alternative (MCSE) |
+|---|---|---|---|---|---|---|---|
+| 5,000 | Off | 15.81 | 11.79 | −0.32 (0.42) | −0.94 (0.40) | −5.90 (0.55) | −5.94 (0.55) |
+| 5,000 | On | 14.73 | 11.15 | +1.02 (0.40) | −0.10 (0.36) | −6.92 (0.53) | −6.96 (0.52) |
+| 20,000 | Off | 63.25 | 46.90 | −5.22 (0.80) | −6.34 (0.80) | −29.23 (1.20) | −29.14 (1.21) |
+| 20,000 | On | 59.00 | 44.35 | +0.47 (0.82) | −2.56 (0.75) | −32.70 (1.21) | −32.74 (1.19) |
+
+The first two truth columns describe the effectiveness-0.5 alternative; both truths are exactly zero in the null. With seasonality on, the estimated post-period mean is only 4.19 versus a true 11.15 at 5,000 patients, and 11.61 versus a true 44.35 at 20,000. Bias is present with seasonality off and in the null too. The closed cohort loses high-risk patients first, so its no-AI trend flattens; a linear extrapolation of the pre-period does not reproduce that counterfactual trajectory. Seasonal terms alone would not address the bias already seen with seasonality off.
+
+**Paired seasonal check.** Turning seasonality on changes the mean bias by the following amounts. Each difference is computed within seed before summarizing, rather than subtracting two independent standard errors.
+
+| Population | Effectiveness | Change in level bias (MCSE) | Change in mean bias (MCSE) |
+|---|---|---|---|
+| 5,000 | 0 | +1.34 (0.10) | −1.02 (0.11) |
+| 5,000 | 0.5 | +0.84 (0.08) | −1.02 (0.10) |
+| 20,000 | 0 | +5.69 (0.20) | −3.47 (0.25) |
+| 20,000 | 0.5 | +3.78 (0.23) | −3.60 (0.27) |
+
+**Case walkthroughs.** Four random patients from the 5,000-patient, effectiveness-0.5, seasonality-off, seed-0 run illustrate the corrected semantics. Patient 2740 started at annual risk 0.579 and had a stroke in week 15 on both branches, before activation; the later score led to no eligible treatment. Patient 2241 started at 0.609, was treated in week 26, and still had a stroke in week 49 on both branches: risk reduction is not a guarantee of prevention. Patient 3137 started at 0.121, scored below the raw cutoff in week 26, began treatment in week 30, and had no stroke on either branch. Patient 94 started at 0.469 and began treatment in week 26 because the raw score 0.02461 exceeded 0.005, even though the model's more selective fitted flag was zero; neither branch had a stroke. Full state and prediction histories for four sampled patients in every run are saved with the evidence.
+
+The simulation suggests, under these assumptions, that this one-year ITS readily detects the deliberately large alternative, while its post-period mean effect estimate is substantially biased. High detection and apparently acceptable null rejection do not establish an adequate causal effect estimate. The assumptions include a synthetic high-risk closed cohort, no competing events, persistent treatment without nonadherence, harms or capacity limits, and the retained raw-score policy. This is not validation against clinical data and does not decide deployment. Staggered rollout, DiD, an independent observed control, and remedies for the misspecified counterfactual trend were not tested.
+
+Reproduce with `python -m healthcare_sim_sdk.scenarios.stroke_prevention.run_its_design`; all settings and grids are in `scenarios/stroke_prevention/configs/its_design.yaml`. The verified run writes `study.md`, per-seed evidence and case histories in `results.json`, exact intervals and paired contrasts in `summary.json`, the executed runner source, and lifecycle validation/provenance under `outputs/stroke_its_design/`. Outputs are ignored by git. `scripts/certify_analysis_design.py` remains the separate planted-effect statistical certification harness, not the corrected stroke rerun.
 
 ### 11.6 Relationship to the analytical-first pass
 
@@ -1040,7 +1078,7 @@ All 14 existing notebooks execute in CI. Notebook 05 now teaches `ControlledMLMo
 | 12 (new; 05 covers part) | A6 | Pick-two geometry; required AUC; closed-form Bayes ceiling for Beta populations and its SE; the remaining gates | Closed-form ceiling within 0.01 of the simulated one; classification with `allow_infeasible` warns and reports the configured requirement |
 | 13 (new) | A7 | Causal chain in a minimal scenario: flag → response → capacity → effect; fatigue; Kumar timing; standard care on both branches | Expected vs realized prevented events agree within 3 SD; zero effect ⇒ identity |
 | 14 (new) | A3, A8 | Coupling and ground truth (§5.7): expected effect, untreated identity, variance ratio; uncertainty decomposition (§10.3) | Untreated differing = 0; variance ratio > 3 |
-| 15 (new) | A9 | ITS design study (§11.5) re-run on the corrected stroke scenario, with matched estimands and the seasonal bias check; extended to a staggered multi-site rollout with DiD and controlled ITS against a real control | Power, type I and bias tables reported; oracle CITS flagged as non-deployable |
+| 15 (new) | A9 | Reproduce the completed single-site ITS study (§11.5) with matched timing, estimands and the seasonal bias check; extend to a staggered multi-site rollout with DiD and controlled ITS against a real control | Single-site tables complete; companion notebook and multi-site extension pending; oracle CITS flagged as non-deployable |
 | 16 (new) | A10 | CUSUM run lengths (§12.3); the closed-cohort trend in nurse retention (§12.4); the risk-adjusted CUSUM Tier 2 uses; calibrating $h$ by simulation; null and failure regimes on observable data | Known-parameter ARL₀ ≈ 168; raw-turnover CUSUM alarms on the counterfactual branch, risk-adjusted CUSUM does not; calibrated chart meets its target in-control run length |
 | 17 (new) | A11 | The three cases of §13: the leak caught by Levels 2 and 3, the coupling audit, a null regime done right | Each check fails on the defective version and passes on the corrected one |
 

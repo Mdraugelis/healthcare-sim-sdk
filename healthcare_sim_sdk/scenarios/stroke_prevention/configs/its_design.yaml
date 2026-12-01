@@ -1,0 +1,50 @@
+# Direct rerun of the design in algorithm_description.md Appendix A.8.
+experiment_name: corrected_stroke_its_design
+scenario: stroke_prevention
+seed: 0
+n_seeds: 40
+populations: [5000, 20000]
+effectiveness_values: [0.0, 0.5]
+seasonal_amplitudes: [0.0, 0.1]
+activation_week: 26
+alpha: 0.05
+workers: 4
+trace_count: 4
+trace_seed_offset: 1000000
+sanity_sigma: 4.0
+aggregate_auc_tolerance: 0.02
+boundary_population: 10000
+boundary_seed: 731
+random_auc_tolerance: 0.05
+random_correlations: [0.0]
+random_scales: [0.7]
+random_fit_iterations: 5
+random_target_auc: 0.5
+boundary_policies:
+  everyone: {threshold: 0.0, effectiveness: 0.5}
+  nobody: {threshold: 1.0, effectiveness: 0.5}
+  zero: {threshold: 0.0, effectiveness: 0.0}
+  maximum: {threshold: 0.0, effectiveness: 1.0}
+stroke:
+  n_patients: 5000
+  n_weeks: 52
+  annual_incident_rate: 0.3
+  concentration: 0.5
+  prediction_interval: 4
+  ar1_rho: 0.95
+  ar1_sigma: 0.05
+  seasonal_amplitude: 0.1
+  target_auc: 0.75
+  target_lift: 3.7
+  target_ppv: null
+  target_sensitivity: null
+  reference_min_events: 200
+  allow_infeasible_model: false
+  intervention_effectiveness: 0.5
+  # Preserve the historical raw-score policy, rather than changing the study.
+  treatment_threshold: 0.005
+hydra:
+  run:
+    dir: outputs/stroke_its_design/${now:%Y-%m-%d_%H-%M-%S}
+  job:
+    chdir: false

@@ -20,6 +20,9 @@ PKG = "healthcare_sim_sdk.scenarios"
 SMALL_CLINIC = ["n_days=5", "n_patients=300"]
 MODEL = "+scenario.model_params_path={model}"
 RUNNERS = [
+    ("stroke_prevention.run_its_design",
+     ["n_seeds=2", "populations=[1500]", "workers=1",
+      "stroke.n_weeks=12", "activation_week=4"]),
     ("noshow_overbooking.run_evaluation", SMALL_CLINIC),
     ("noshow_overbooking.run_burden_analysis", SMALL_CLINIC),
     ("noshow_overbooking.run_governance_eval",
